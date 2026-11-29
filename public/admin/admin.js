@@ -216,18 +216,19 @@ function go(view) {
 
 // ════════════════════════ shell ════════════════════════
 function render() {
-  const tabs = [['pages', 'דפים'], ['links', 'קישורים ללקוחות'], ['site', 'תוכן משותף']];
+  const tabs = [['pages', 'דפים'], ['links', 'קישורים ללקוחות'], ['site', 'תוכן משותף'], ['users', 'משתמשים']];
   const top = h('header', { class: 'top' },
     h('div', { class: 'brand' }, 'מסלולים', h('small', {}, 'ניהול')),
     h('nav', { class: 'tabs' }, tabs.map(([k, label]) => h('button', {
       class: (state.editor ? (state.editor.kind === 'site' ? 'site' : 'pages') : state.view) === k ? 'on' : '',
       onclick: () => go(k),
     }, label))),
-    h('div', { class: 'who' }, h('span', { class: 'email' }, user?.email || ''), h('button', { class: 'btn small ghost', onclick: changePasswordDialog }, 'סיסמה'), h('button', { class: 'btn small ghost', onclick: () => { if (go(state.view)) sb.auth.signOut(); } }, 'יציאה')),
+    h('div', { class: 'who' }, h('span', { class: 'email' }, user?.email || ''), h('button', { class: 'btn small ghost', onclick: () => { if (go(state.view)) sb.auth.signOut(); } }, 'יציאה')),
   );
   let body;
   if (state.editor) body = renderEditor();
   else if (state.view === 'links') body = renderLinks();
+  else if (state.view === 'users') body = renderUsers();
   else if (state.view === 'site') { openSiteEditor(); return; }
   else body = renderPages();
   app.replaceChildren(top, body);
@@ -364,6 +365,50 @@ function renderLinks() {
         );
       })),
     ) : h('p', { class: 'muted' }, 'אין קישורים להצגה.'),
+  );
+}
+
+// ════════════════════════ users ════════════════════════
+function renderUsers() {
+  const box = h('div', { class: 'cards' }, h('p', { class: 'muted' }, 'טוען…'));
+  const me = (user?.email || '').toLowerCase();
+  async function load() {
+    const { data, error } = await sb.rpc('offer_list_admins');
+    if (error) return fail(error, 'משתמשים');
+    box.replaceChildren(...data.map((u) => {
+      const isMe = u.email === me;
+      return h('div', { class: 'card' },
+        h('h3', { style: 'direction:ltr;text-align:right' }, u.email, isMe ? h('span', { class: 'badge', style: 'margin-inline-start:8px' }, 'את/ה') : null),
+        h('div', { class: 'meta' },
+          !u.has_account ? h('span', { class: 'badge warn' }, 'עדיין אין חשבון') : u.confirmed ? h('span', { class: 'badge ok' }, 'פעיל') : h('span', { class: 'badge warn' }, 'מייל לא אושר'),
+          ' ', u.last_sign_in_at ? `כניסה אחרונה ${fmtDate(u.last_sign_in_at)}` : 'עוד לא נכנס/ה'),
+        h('div', { class: 'actions' },
+          isMe ? h('button', { class: 'btn primary small', onclick: changePasswordDialog }, 'שינוי הסיסמה שלי') : null,
+          !isMe && u.has_account ? h('button', { class: 'btn small', onclick: async () => {
+            if (!confirm(`לשלוח ל-${u.email} מייל לאיפוס סיסמה?`)) return;
+            const { error } = await sb.auth.resetPasswordForEmail(u.email, { redirectTo: location.origin + '/admin/' });
+            error ? fail(error, 'שליחה') : toast('נשלח מייל לאיפוס סיסמה');
+          } }, 'שליחת קישור לאיפוס סיסמה') : null,
+          !isMe ? h('button', { class: 'btn small ghost danger', onclick: async () => {
+            if (!confirm(`להסיר את ${u.email} מהמנהלים? לא תהיה לו/ה יותר גישה לניהול.`)) return;
+            const { error } = await sb.from('offer_admins').delete().eq('email', u.email);
+            error ? fail(error, 'הסרה') : (toast('הוסר'), load());
+          } }, 'הסרה') : null,
+        ));
+    }));
+  }
+  const email = h('input', { type: 'email', placeholder: 'אימייל של מנהל/ת חדש/ה', dir: 'ltr', required: true });
+  load();
+  return h('main', { class: 'wrap' },
+    h('h2', { class: 'title' }, 'משתמשים'),
+    h('p', { class: 'sub' }, 'מי שברשימה יכול/ה להיכנס לניהול. משתמש/ת חדש/ה צריך/ה גם חשבון: Supabase → WebSite → Authentication → Users → Add user (עם Auto Confirm User).'),
+    box,
+    h('form', { class: 'newlink', style: 'margin-top:22px', onsubmit: async (e) => {
+      e.preventDefault();
+      const { error } = await sb.from('offer_admins').insert({ email: email.value.trim().toLowerCase() });
+      if (error) return fail(error, 'הוספה');
+      email.value = ''; toast('נוסף/ה לרשימת המנהלים'); load();
+    } }, h('h3', {}, 'הוספת מנהל/ת'), h('div', { class: 'row', style: 'flex-wrap:nowrap' }, email, h('button', { class: 'btn primary', type: 'submit' }, 'הוספה'))),
   );
 }
 
