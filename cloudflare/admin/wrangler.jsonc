@@ -1,0 +1,24 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "maslulim-admin",
+  "account_id": "9f7ed075f22aed89b8fffc928bce6618",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-15",
+  "workers_dev": true,
+  "preview_urls": false,
+  // The admin files in public/ are bundled as text and served by the Worker.
+  "rules": [
+    { "type": "Text", "globs": ["**/public/**/*.html", "**/public/**/*.css", "**/public/**/*.js"], "fallthrough": false }
+  ],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "maslulim", "database_id": "740f83df-788a-4845-a30a-fa928c6e3980", "migrations_dir": "../migrations" }
+  ],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "maslulim-media" }],
+  "vars": {
+    "PUBLIC_ORIGIN": "https://packages.shanissinboiem.com",
+    // Set from the Cloudflare Access application of this Worker (Zero Trust).
+    "ACCESS_TEAM_DOMAIN": "https://white-sun-f34f.cloudflareaccess.com",
+    "ACCESS_AUD": "313bdc3f8a24c3865fa4236d1dc02b68cbb31a5354affa5d020f6c74b5f647eb"
+  },
+  "observability": { "enabled": true }
+}

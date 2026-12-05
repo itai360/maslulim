@@ -1,20 +1,12 @@
 // Renders an offer page: /<slug>?k=<client link token>
-// The token is checked in the database (get_offer), so expired/revoked links
-// never receive the page content.
+// The token is checked by the maslulim-api Worker (Cloudflare D1, cloudflare/api), so
+// expired/revoked links never receive the page content.
 import { renderOffer, renderExpired } from '../public/lib/render.js';
 
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SUPABASE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY;
+const OFFER_API = (process.env.OFFER_API_URL || 'https://maslulim-api.ccon-app.workers.dev').replace(/\/+$/, '');
 
 // Link-preview fetchers (WhatsApp etc.) should not count as the client opening the link.
 const BOT_UA = /bot|crawl|spider|preview|facebookexternalhit|whatsapp|telegram|slack|discord|skype|linkedin|twitter|embedly|vercel|curl|wget|headless/i;
-
-function headers() {
-  const h = { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' };
-  // Legacy anon keys are JWTs and go in Authorization too; new sb_publishable_ keys do not.
-  if (!String(SUPABASE_KEY).startsWith('sb_')) h.Authorization = `Bearer ${SUPABASE_KEY}`;
-  return h;
-}
 
 export default async function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');
@@ -29,13 +21,10 @@ export default async function handler(req, res) {
 
   let data;
   try {
-    if (!SUPABASE_URL || !SUPABASE_KEY) throw new Error('Missing SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY');
-    const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/get_offer`, {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify({ p_slug: slug, p_token: token || null, p_track: !BOT_UA.test(ua) }),
-    });
-    if (!r.ok) throw new Error(`get_offer ${r.status}: ${await r.text()}`);
+    const q = new URLSearchParams({ slug, track: BOT_UA.test(ua) ? '0' : '1' });
+    if (token) q.set('k', token);
+    const r = await fetch(`${OFFER_API}/v1/offer?${q}`, { signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) throw new Error(`offer ${r.status}`);
     data = await r.json();
   } catch (err) {
     console.error(err);

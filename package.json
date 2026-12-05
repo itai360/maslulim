@@ -2,7 +2,7 @@
   "name": "maslulim",
   "private": true,
   "type": "module",
-  "description": "Shani Nissinboiem offer pages - served by Vercel, content in Supabase",
+  "description": "Shani Nissinboiem offer pages - served by Vercel, content in Cloudflare (D1 + R2)",
   "engines": {
     "node": "22.x"
   },

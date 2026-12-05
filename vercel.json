@@ -22,30 +22,26 @@
     },
     {
       "source": "/admin",
-      "destination": "/admin/",
+      "destination": "https://maslulim-admin.ccon-app.workers.dev/admin/",
+      "permanent": false
+    },
+    {
+      "source": "/admin/:path*",
+      "destination": "https://maslulim-admin.ccon-app.workers.dev/admin/",
       "permanent": false
     }
   ],
   "rewrites": [
+    {
+      "source": "/media/:path*",
+      "destination": "https://maslulim-api.ccon-app.workers.dev/media/:path*"
+    },
     {
       "source": "/:slug([a-z0-9][a-z0-9-]{0,62})",
       "destination": "/api/page?slug=:slug"
     }
   ],
   "headers": [
-    {
-      "source": "/admin/(.*)",
-      "headers": [
-        {
-          "key": "X-Robots-Tag",
-          "value": "noindex, nofollow"
-        },
-        {
-          "key": "Cache-Control",
-          "value": "no-cache"
-        }
-      ]
-    },
     {
       "source": "/assets/(.*)",
       "headers": [
