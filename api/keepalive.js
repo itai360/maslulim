@@ -1,11 +1,8 @@
 // Daily Vercel Cron job: sends one small database request to each Supabase project
-// so free-plan projects are not paused after 7 days without activity.
-// Keys below are publishable (public) keys - the same ones every browser already gets.
+// that is still in use, so free-plan projects are not paused after 7 days without activity.
+// The offer pages and the site forms moved to Cloudflare (December 2026); only SND is left
+// until it moves too. Keys below are publishable (public) keys.
 const PROJECTS = [
-  { name: 'WebSite (packages)', url: 'https://fwmzlzilvkpldfqcyqnl.supabase.co/rest/v1/rpc/get_offer',
-    key: 'sb_publishable_ok1hPwjbUGpsuaDh1LR8OQ_9IH6Nl3q', body: { p_slug: 'keepalive', p_track: false } },
-  { name: 'LandingPage (studio.)', url: 'https://nuahrogdgnacjxufqcpo.supabase.co/rest/v1/leads?select=id&limit=1',
-    key: 'sb_publishable_vdKgT86Po1s5iVh3fprFRw_zoMGPmQP' },
   { name: 'SND (app.)', url: 'https://fikjndjubefjdwordoxr.supabase.co/rest/v1/studios?select=id&limit=1',
     key: 'sb_publishable_i42g6Or6zUR3bFMQh-j-ZA_AjuQdOp9' },
 ];

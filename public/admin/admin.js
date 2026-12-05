@@ -1,11 +1,10 @@
-// Admin for the offer pages: edit content (Supabase offer_* tables), upload images,
-// create expiring client links and see when clients open them.
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/+esm';
+// Admin for the offer pages: edit content, upload images, create expiring client links
+// and see when clients open them. Served by the maslulim-admin Worker (cloudflare/admin),
+// behind Cloudflare Access; all data goes through its /api (Cloudflare D1 + R2).
 import { renderOffer, formatPrice } from '/lib/render.js';
 
-const BUCKET = 'offer-media';
 const app = document.getElementById('app');
-let sb, user, CFG = {};
+let user, CFG = {};
 const state = { view: 'pages', pages: [], site: null, links: [], linkFilter: 'all', editor: null, lastLink: null };
 
 // ════════════════════════ small helpers ════════════════════════
@@ -52,7 +51,7 @@ async function copy(text, silent) {
 }
 function linkUrl(link) {
   const slug = link.offer_pages?.slug || state.pages.find((p) => p.id === link.page_id)?.slug || '';
-  return `${location.origin}/${slug}?k=${encodeURIComponent(link.token)}`;
+  return `${CFG.publicOrigin}/${slug}?k=${encodeURIComponent(link.token)}`;
 }
 function waShare(url) {
   window.open('https://wa.me/?text=' + encodeURIComponent(url), '_blank', 'noopener');
@@ -67,141 +66,57 @@ function setAt(obj, path, v) {
   o[ks[ks.length - 1]] = v;
 }
 
-// ════════════════════════ boot & auth ════════════════════════
-async function boot() {
-  let cfg;
-  try { cfg = await fetch('/api/config').then((r) => r.json()); } catch (e) { cfg = {}; }
-  if (!cfg.supabaseUrl || !cfg.supabaseKey) {
-    app.replaceChildren(h('div', { class: 'login' }, h('h1', {}, 'חסרה הגדרה'), h('p', {}, 'SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY לא מוגדרים ב-Vercel.')));
-    return;
-  }
-  CFG = cfg;
-  sb = createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: true, detectSessionInUrl: true, flowType: 'implicit' } });
-  // Don't call Supabase from inside the auth callback (can deadlock) - defer with setTimeout.
-  sb.auth.onAuthStateChange((ev, session) => {
-    if (session?.user) {
-      if (!user || user.id !== session.user.id) { user = session.user; setTimeout(afterLogin, 0); }
-    } else if (user !== null || ev === 'INITIAL_SESSION' || ev === 'SIGNED_OUT') {
-      user = null;
-      setTimeout(() => showLogin(), 0);
-    }
-  });
-}
-
-let authSettings = null;
-async function loadAuthSettings() {
-  if (authSettings) return authSettings;
+// ════════════════════════ API ════════════════════════
+// Returns { data, error } like the old client, so the screens stay the same.
+async function api(method, path, body, opts = {}) {
   try {
-    const r = await fetch(CFG.supabaseUrl + '/auth/v1/settings', { headers: { apikey: CFG.supabaseKey } });
-    authSettings = await r.json();
-  } catch { authSettings = {}; }
-  return authSettings;
-}
-
-async function showLogin(message) {
-  const settings = await loadAuthSettings();
-  const msg = h('div', { class: 'msg' }, message || '');
-  const email = h('input', { type: 'email', placeholder: 'אימייל', required: true, dir: 'ltr', autocomplete: 'email' });
-  const pass = h('input', { type: 'password', placeholder: 'סיסמה (לפחות 8 תווים)', required: true, dir: 'ltr', autocomplete: 'current-password', minlength: 8 });
-  const redirectTo = location.origin + '/admin/';
-  const say = (t, err) => { msg.textContent = t; msg.style.color = err ? 'var(--bad)' : ''; };
-  async function signIn(e) {
-    e.preventDefault();
-    say('נכנס…');
-    const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
-    if (error) say(/confirm/i.test(error.message) ? 'צריך קודם לאשר את המייל - חפשו מייל אימות בתיבה.' : /invalid/i.test(error.message) ? 'אימייל או סיסמה שגויים. פעם ראשונה? לחצו "הרשמה ראשונה".' : error.message, true);
+    const r = await fetch('/api/' + path, {
+      method,
+      headers: opts.type ? { 'Content-Type': opts.type } : body !== undefined ? { 'Content-Type': 'application/json' } : {},
+      body: opts.type ? body : body !== undefined ? JSON.stringify(body) : undefined,
+      credentials: 'same-origin',
+    });
+    const text = await r.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    if (!r.ok) return { data: null, error: { message: data?.error || `HTTP ${r.status}` } };
+    return { data, error: null };
+  } catch (e) {
+    return { data: null, error: { message: 'אין חיבור לשרת' } };
   }
-  async function signUp() {
-    if (!email.reportValidity() || !pass.reportValidity()) return;
-    say('יוצר חשבון…');
-    const { data, error } = await sb.auth.signUp({ email: email.value.trim(), password: pass.value, options: { emailRedirectTo: redirectTo } });
-    if (error) return say(error.message, true);
-    if (data.session) return; // signed in directly
-    say('נשלח מייל אימות. לחצו על הקישור במייל, ואז חזרו לכאן והיכנסו עם האימייל והסיסמה.');
-  }
-  async function magic() {
-    if (!email.reportValidity()) return;
-    say('שולח…');
-    const { error } = await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: redirectTo, shouldCreateUser: false } });
-    say(error ? error.message : 'נשלח קישור כניסה למייל.', !!error);
-  }
-  app.replaceChildren(h('div', { class: 'login' },
-    h('h1', {}, 'ניהול מסלולים'),
-    h('p', {}, 'שני ניסנבוים · עיצוב פנים'),
-    settings?.external?.google ? [
-      h('button', { class: 'btn', onclick: async () => {
-        const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } });
-        if (error) say(error.message, true);
-      } }, 'כניסה עם Google'),
-      h('div', { class: 'or' }, 'או'),
-    ] : null,
-    h('form', { onsubmit: signIn }, email, pass,
-      h('button', { class: 'btn primary', type: 'submit' }, 'כניסה'),
-      h('button', { class: 'btn ghost', type: 'button', onclick: signUp }, 'הרשמה ראשונה'),
-    ),
-    h('div', { class: 'or' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); magic(); } }, 'שכחתי סיסמה - שלחו לי קישור כניסה למייל')),
-    msg,
-  ));
 }
+const signOut = () => { location.href = CFG.logoutUrl || '/cdn-cgi/access/logout'; };
 
-function passwordForm(forced, onDone) {
-  const p1 = h('input', { type: 'password', placeholder: 'סיסמה חדשה (לפחות 8 תווים)', required: true, minlength: 8, dir: 'ltr', autocomplete: 'new-password' });
-  const p2 = h('input', { type: 'password', placeholder: 'שוב את הסיסמה החדשה', required: true, minlength: 8, dir: 'ltr', autocomplete: 'new-password' });
-  const msg = h('div', { class: 'msg' });
-  return h('form', {
-    onsubmit: async (e) => {
-      e.preventDefault();
-      if (p1.value !== p2.value) { msg.textContent = 'הסיסמאות לא זהות'; return; }
-      msg.textContent = 'שומר…';
-      const { data, error } = await sb.auth.updateUser({ password: p1.value, data: { must_change_password: false } });
-      if (error) { msg.textContent = error.message; return; }
-      user = data.user;
-      toast('הסיסמה עודכנה ✓');
-      onDone();
-    },
-  }, forced ? h('p', {}, 'זו הכניסה הראשונה - בחרו סיסמה אישית חדשה.') : null, p1, p2,
-  h('button', { class: 'btn primary', type: 'submit' }, 'שמירת סיסמה'), msg);
-}
-
-function changePasswordDialog() {
-  const dlg = h('dialog', {});
-  dlg.append(h('div', { class: 'dlg' }, h('h3', {}, 'שינוי סיסמה'),
-    passwordForm(false, () => dlg.close()),
-    h('button', { class: 'btn ghost', onclick: () => dlg.close() }, 'ביטול')));
-  document.body.append(dlg);
-  dlg.addEventListener('close', () => dlg.remove());
-  dlg.showModal();
-}
-
-async function afterLogin() {
-  if (user?.user_metadata?.must_change_password) {
-    app.replaceChildren(h('div', { class: 'login' }, h('h1', {}, 'סיסמה חדשה'), passwordForm(true, () => afterLogin())));
+// ════════════════════════ boot ════════════════════════
+// Cloudflare Access already logged the person in (one-time code by email).
+async function boot() {
+  const { data, error } = await api('GET', 'me');
+  if (error || !data) {
+    app.replaceChildren(h('div', { class: 'login' }, h('h1', {}, 'שגיאה'), h('p', {}, error?.message || ''),
+      h('button', { class: 'btn', onclick: () => location.reload() }, 'ניסיון חוזר')));
     return;
   }
-  app.replaceChildren(h('div', { class: 'boot' }, 'טוען…'));
-  const { data: ok, error } = await sb.rpc('is_offer_admin');
-  if (error || !ok) {
+  CFG = data;
+  user = { email: data.email };
+  if (!data.admin) {
     app.replaceChildren(h('div', { class: 'login' },
       h('h1', {}, 'אין הרשאה'),
-      h('p', {}, `המשתמש ${user?.email || ''} אינו מורשה לנהל את המסלולים.`),
-      h('button', { class: 'btn', onclick: () => sb.auth.signOut() }, 'יציאה'),
+      h('p', {}, `המשתמש ${user.email} אינו מורשה לנהל את המסלולים.`),
+      h('button', { class: 'btn', onclick: signOut }, 'יציאה'),
     ));
     return;
   }
+  app.replaceChildren(h('div', { class: 'boot' }, 'טוען…'));
   await loadAll();
   render();
 }
 
 async function loadAll() {
-  const [pages, site, links] = await Promise.all([
-    sb.from('offer_pages').select('*').order('sort_order').order('created_at'),
-    sb.from('offer_site').select('*').eq('id', 1).maybeSingle(),
-    sb.from('offer_links').select('*, offer_pages(slug,title)').order('created_at', { ascending: false }),
-  ]);
-  for (const r of [pages, site, links]) if (r.error) fail(r.error, 'טעינה');
-  state.pages = pages.data || [];
-  state.site = site.data || { id: 1, content: {} };
-  state.links = links.data || [];
+  const { data, error } = await api('GET', 'state');
+  if (error) fail(error, 'טעינה');
+  state.pages = data?.pages || [];
+  state.site = data?.site || { id: 1, content: {} };
+  state.links = data?.links || [];
 }
 
 window.addEventListener('beforeunload', (e) => { if (state.editor?.dirty) { e.preventDefault(); e.returnValue = ''; } });
@@ -223,7 +138,7 @@ function render() {
       class: (state.editor ? (state.editor.kind === 'site' ? 'site' : 'pages') : state.view) === k ? 'on' : '',
       onclick: () => go(k),
     }, label))),
-    h('div', { class: 'who' }, h('span', { class: 'email' }, user?.email || ''), h('button', { class: 'btn small ghost', onclick: () => { if (go(state.view)) sb.auth.signOut(); } }, 'יציאה')),
+    h('div', { class: 'who' }, h('span', { class: 'email' }, user?.email || ''), h('button', { class: 'btn small ghost', onclick: () => { if (go(state.view)) signOut(); } }, 'יציאה')),
   );
   let body;
   if (state.editor) body = renderEditor();
@@ -263,7 +178,7 @@ async function duplicatePage(p) {
   if (!SLUG_RE.test(slug)) return toast('כתובת לא תקינה', true);
   const title = prompt('שם הדף (לשימוש פנימי):', (p.title || p.slug) + ' (עותק)');
   if (title == null) return;
-  const { data, error } = await sb.from('offer_pages').insert({ slug, title, content: p.content, is_public: false, sort_order: p.sort_order + 1 }).select().single();
+  const { data, error } = await api('POST', 'pages', { slug, title, content: p.content, is_public: false, sort_order: p.sort_order + 1 });
   if (error) return fail(error, 'שכפול');
   state.pages.push(data);
   toast('הדף שוכפל');
@@ -273,7 +188,7 @@ async function duplicatePage(p) {
 async function deletePage(p) {
   const n = state.links.filter((l) => l.page_id === p.id).length;
   if (!confirm(`למחוק את הדף "${p.title || p.slug}"?` + (n ? `\nגם ${n} הקישורים שנשלחו ללקוחות עבורו יפסיקו לעבוד.` : ''))) return;
-  const { error } = await sb.from('offer_pages').delete().eq('id', p.id);
+  const { error } = await api('DELETE', 'pages/' + encodeURIComponent(p.id));
   if (error) return fail(error, 'מחיקה');
   state.pages = state.pages.filter((x) => x.id !== p.id);
   state.links = state.links.filter((l) => l.page_id !== p.id);
@@ -311,9 +226,7 @@ function renderLinks() {
     } else if (exp.value !== 'none') {
       expires_at = new Date(Date.now() + Number(exp.value) * 864e5).toISOString();
     }
-    const { data, error } = await sb.from('offer_links')
-      .insert({ page_id: pageSel.value, client_name: name.value.trim(), note: note.value.trim(), expires_at })
-      .select('*, offer_pages(slug,title)').single();
+    const { data, error } = await api('POST', 'links', { page_id: pageSel.value, client_name: name.value.trim(), note: note.value.trim(), expires_at });
     if (error) return fail(error, 'יצירת קישור');
     state.links.unshift(data);
     state.lastLink = data;
@@ -373,25 +286,19 @@ function renderUsers() {
   const box = h('div', { class: 'cards' }, h('p', { class: 'muted' }, 'טוען…'));
   const me = (user?.email || '').toLowerCase();
   async function load() {
-    const { data, error } = await sb.rpc('offer_list_admins');
+    const { data, error } = await api('GET', 'admins');
     if (error) return fail(error, 'משתמשים');
     box.replaceChildren(...data.map((u) => {
       const isMe = u.email === me;
       return h('div', { class: 'card' },
         h('h3', { style: 'direction:ltr;text-align:right' }, u.email, isMe ? h('span', { class: 'badge', style: 'margin-inline-start:8px' }, 'את/ה') : null),
         h('div', { class: 'meta' },
-          !u.has_account ? h('span', { class: 'badge warn' }, 'עדיין אין חשבון') : u.confirmed ? h('span', { class: 'badge ok' }, 'פעיל') : h('span', { class: 'badge warn' }, 'מייל לא אושר'),
-          ' ', u.last_sign_in_at ? `כניסה אחרונה ${fmtDate(u.last_sign_in_at)}` : 'עוד לא נכנס/ה'),
+          u.last_seen_at ? `כניסה אחרונה ${fmtDate(u.last_seen_at)}` : h('span', { class: 'badge warn' }, 'עוד לא נכנס/ה'),
+          ' · ', `נוסף/ה ${fmtDay(u.added_at)}`),
         h('div', { class: 'actions' },
-          isMe ? h('button', { class: 'btn primary small', onclick: changePasswordDialog }, 'שינוי הסיסמה שלי') : null,
-          !isMe && u.has_account ? h('button', { class: 'btn small', onclick: async () => {
-            if (!confirm(`לשלוח ל-${u.email} מייל לאיפוס סיסמה?`)) return;
-            const { error } = await sb.auth.resetPasswordForEmail(u.email, { redirectTo: location.origin + '/admin/' });
-            error ? fail(error, 'שליחה') : toast('נשלח מייל לאיפוס סיסמה');
-          } }, 'שליחת קישור לאיפוס סיסמה') : null,
           !isMe ? h('button', { class: 'btn small ghost danger', onclick: async () => {
             if (!confirm(`להסיר את ${u.email} מהמנהלים? לא תהיה לו/ה יותר גישה לניהול.`)) return;
-            const { error } = await sb.from('offer_admins').delete().eq('email', u.email);
+            const { error } = await api('DELETE', 'admins/' + encodeURIComponent(u.email));
             error ? fail(error, 'הסרה') : (toast('הוסר'), load());
           } }, 'הסרה') : null,
         ));
@@ -401,11 +308,11 @@ function renderUsers() {
   load();
   return h('main', { class: 'wrap' },
     h('h2', { class: 'title' }, 'משתמשים'),
-    h('p', { class: 'sub' }, 'מי שברשימה יכול/ה להיכנס לניהול. משתמש/ת חדש/ה צריך/ה גם חשבון: Supabase → WebSite → Authentication → Users → Add user (עם Auto Confirm User).'),
+    h('p', { class: 'sub' }, 'מי שברשימה יכול/ה להיכנס לניהול. אין סיסמאות: בכניסה מזינים את האימייל ומקבלים אליו קוד חד-פעמי.'),
     box,
     h('form', { class: 'newlink', style: 'margin-top:22px', onsubmit: async (e) => {
       e.preventDefault();
-      const { error } = await sb.from('offer_admins').insert({ email: email.value.trim().toLowerCase() });
+      const { error } = await api('POST', 'admins', { email: email.value.trim().toLowerCase() });
       if (error) return fail(error, 'הוספה');
       email.value = ''; toast('נוסף/ה לרשימת המנהלים'); load();
     } }, h('h3', {}, 'הוספת מנהל/ת'), h('div', { class: 'row', style: 'flex-wrap:nowrap' }, email, h('button', { class: 'btn primary', type: 'submit' }, 'הוספה'))),
@@ -425,7 +332,7 @@ function linkResult(l) {
 }
 
 async function updateLink(l, patch) {
-  const { data, error } = await sb.from('offer_links').update(patch).eq('id', l.id).select('*, offer_pages(slug,title)').single();
+  const { data, error } = await api('PATCH', 'links/' + encodeURIComponent(l.id), patch);
   if (error) return fail(error, 'עדכון קישור');
   Object.assign(l, data);
   toast('עודכן');
@@ -437,7 +344,7 @@ function extendLink(l) {
 }
 async function deleteLink(l) {
   if (!confirm('למחוק את הקישור לגמרי (כולל נתוני הצפייה)?')) return;
-  const { error } = await sb.from('offer_links').delete().eq('id', l.id);
+  const { error } = await api('DELETE', 'links/' + encodeURIComponent(l.id));
   if (error) return fail(error, 'מחיקה');
   state.links = state.links.filter((x) => x.id !== l.id);
   if (state.lastLink?.id === l.id) state.lastLink = null;
@@ -772,9 +679,9 @@ function slugifyName(n) {
 async function uploadImage(fileObj, { srcset, keepPng }) {
   const base = `uploads/${new Date().toISOString().slice(0, 10)}/${Date.now().toString(36)}-${slugifyName(fileObj.name)}`;
   const put = async (path, blob, type) => {
-    const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: type, cacheControl: '31536000', upsert: false });
-    if (error) throw error;
-    return sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+    const { data, error } = await api('PUT', 'media/' + path, blob, { type });
+    if (error) throw new Error(error.message);
+    return data.url;
   };
   if (fileObj.type === 'image/gif') {
     const u = await put(`${base}.gif`, fileObj, 'image/gif');
@@ -841,7 +748,7 @@ function renderEditor() {
     const p = state.pages.find((x) => x.id === ed.previewPage) || state.pages[0];
     return { site: ed.draft, page: p?.content || {} };
   };
-  const html = () => renderOffer({ ...pvData(), assetBase: location.origin });
+  const html = () => renderOffer({ ...pvData(), assetBase: CFG.publicOrigin });
   function layout() {
     const W = ed.device === 'mobile' ? 390 : 1280;
     const avail = stage.clientWidth - (ed.device === 'mobile' ? 24 : 0);
@@ -903,23 +810,20 @@ function renderEditor() {
     pub.addEventListener('change', () => { ed.meta.is_public = pub.checked; setDirty(true); });
     metaBox = h('details', { class: 'sec' }, h('summary', {}, 'הגדרות הדף'), h('div', { class: 'sec-body' },
       fieldWrap({ label: 'שם הדף (לשימוש פנימי)' }, t),
-      fieldWrap({ label: 'כתובת', hint: 'קישורים שכבר נשלחו ימשיכו לעבוד גם אם הכתובת משתנה' }, h('div', { class: 'row', style: 'flex-wrap:nowrap;direction:ltr' }, h('code', { class: 'slug' }, location.host + '/'), s)),
+      fieldWrap({ label: 'כתובת', hint: 'קישורים שכבר נשלחו ימשיכו לעבוד גם אם הכתובת משתנה' }, h('div', { class: 'row', style: 'flex-wrap:nowrap;direction:ltr' }, h('code', { class: 'slug' }, new URL(CFG.publicOrigin).host + '/'), s)),
       h('div', { class: 'f' }, h('label', { class: 'check' }, pub, 'פתוח לכולם (בלי קישור אישי)'), h('div', { class: 'hint' }, 'לא מומלץ - בדרך כלל עדיף לשלוח לכל לקוח קישור עם תוקף')),
     ));
   }
 
   async function save() {
     saveBtn.disabled = true; status.textContent = 'שומר…';
-    let q;
+    let res;
     if (isPage) {
       if (!SLUG_RE.test(ed.meta.slug)) { toast('כתובת לא תקינה: אותיות קטנות באנגלית, מספרים ומקפים', true); setDirty(true); return; }
-      q = sb.from('offer_pages').update({ content: ed.draft, title: ed.meta.title, slug: ed.meta.slug, is_public: ed.meta.is_public });
+      res = await api('PATCH', 'pages/' + encodeURIComponent(ed.row.id), { content: ed.draft, title: ed.meta.title, slug: ed.meta.slug, is_public: ed.meta.is_public, expected_updated_at: ed.row.updated_at });
     } else {
-      q = ed.row.updated_at ? sb.from('offer_site').update({ content: ed.draft }) : null;
+      res = await api('PUT', 'site', { content: ed.draft, expected_updated_at: ed.row.updated_at || null });
     }
-    let res;
-    if (q) res = await q.eq('id', ed.row.id).eq('updated_at', ed.row.updated_at).select();
-    else res = await sb.from('offer_site').upsert({ id: 1, content: ed.draft }).select();
     if (res.error) { fail(res.error, 'שמירה'); setDirty(true); return; }
     if (!res.data?.length) {
       toast('מישהו אחר שמר את הדף בינתיים. רעננו את הדף כדי לראות את הגרסה העדכנית.', true);
@@ -937,9 +841,7 @@ function renderEditor() {
   }
 
   async function showHistory() {
-    let q = sb.from('offer_history').select('id,saved_at,title,content').eq('kind', ed.kind).order('saved_at', { ascending: false }).limit(40);
-    q = isPage ? q.eq('page_id', ed.row.id) : q.is('page_id', null);
-    const { data, error } = await q;
+    const { data, error } = await api('GET', 'history?kind=' + ed.kind + (isPage ? '&page_id=' + encodeURIComponent(ed.row.id) : ''));
     if (error) return fail(error, 'גרסאות');
     const dlg = h('dialog', {});
     dlg.append(h('div', { class: 'dlg' },

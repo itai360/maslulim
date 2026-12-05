@@ -1,0 +1,15 @@
+{
+  "name": "maslulim-cloudflare",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Workers for the offer pages: maslulim-api (public) and maslulim-admin (behind Cloudflare Access)",
+  "scripts": {
+    "deploy:api": "wrangler deploy -c api/wrangler.jsonc",
+    "deploy:admin": "wrangler deploy -c admin/wrangler.jsonc",
+    "migrate": "wrangler d1 migrations apply maslulim --remote -c api/wrangler.jsonc",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "wrangler": "4.166.0"
+  }
+}

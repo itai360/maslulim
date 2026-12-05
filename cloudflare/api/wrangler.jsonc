@@ -1,0 +1,13 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "maslulim-api",
+  "account_id": "9f7ed075f22aed89b8fffc928bce6618",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-15",
+  "workers_dev": true,
+  "d1_databases": [
+    { "binding": "DB", "database_name": "maslulim", "database_id": "740f83df-788a-4845-a30a-fa928c6e3980", "migrations_dir": "../migrations" }
+  ],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "maslulim-media" }],
+  "observability": { "enabled": true }
+}
