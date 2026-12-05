@@ -17,8 +17,8 @@
   "vars": {
     "PUBLIC_ORIGIN": "https://packages.shanissinboiem.com",
     // Set from the Cloudflare Access application of this Worker (Zero Trust).
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": ""
+    "ACCESS_TEAM_DOMAIN": "https://white-sun-f34f.cloudflareaccess.com",
+    "ACCESS_AUD": "313bdc3f8a24c3865fa4236d1dc02b68cbb31a5354affa5d020f6c74b5f647eb"
   },
   "observability": { "enabled": true }
 }
